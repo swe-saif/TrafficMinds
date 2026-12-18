@@ -65,6 +65,8 @@ mpirun -np 4 ./bin/tm_mpi --rows 40 --cols 40 --vehicles 120000 --rebalance 100
 bash scripts/bench_omp.sh                         # threads x schedule        -> results/omp.csv
 bash scripts/bench_mpi.sh 8                       # processes x rebalancing   -> results/mpi.csv
 bash scripts/bench_cuda.sh 8                      # OpenMP vs CUDA, 50k-1M cars -> results/cuda.csv
+bash scripts/bench_signals.sh 8                   # fixed vs adaptive signals -> results/signals.csv
+python3 tools/plot_results.py                     # every CSV in results/ -> results/plots/*.png
 ```
 
 Each run prints completed trips, mean travel and stopped time, the real-time factor

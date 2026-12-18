@@ -77,7 +77,10 @@ static std::string device_name() {
     CK(cudaGetDevice(&dev));
     cudaDeviceProp prop{};
     CK(cudaGetDeviceProperties(&prop, dev));
-    return prop.name;
+    char info[96];
+    std::snprintf(info, sizeof info, " (sm_%d%d, %d SMs, %.1f GB)", prop.major, prop.minor,
+                  prop.multiProcessorCount, prop.totalGlobalMem / 1073741824.0);
+    return std::string(prop.name) + info;
 }
 #endif
 

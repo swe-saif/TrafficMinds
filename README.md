@@ -25,6 +25,34 @@ make check        # every built version must print the serial checksum
 CMake builds whatever your machine supports: `cmake -B build && cmake --build build`
 (with MSVC on Windows it uses `/openmp:llvm`; MS-MPI and the CUDA toolkit are picked up if installed).
 
+## Setup on our laptop (Windows + GeForce MX150)
+
+The MX150 is a Pascal GPU (compute capability 6.1). **CUDA 13 no longer supports Pascal, so use
+CUDA 12.x** (12.6 is used below). The easiest route is WSL2:
+
+1. On Windows: update the NVIDIA GeForce driver, then in PowerShell run `wsl --install -d Ubuntu`.
+2. In Ubuntu (WSL): `cd /mnt/x/7A/Pr/FSP/TrafficMinds` and run `bash scripts/setup_wsl.sh` once.
+   It installs g++, CMake, OpenMPI and the CUDA 12.6 toolkit. Do not install a Linux NVIDIA driver.
+3. Build and test:
+   ```bash
+   make everything CUDA_ARCH=sm_61
+   make check            # the "cuda (gpu)" line must say OK
+   ```
+
+If `make cuda` says *unsupported GNU version*, run `sudo apt install g++-13`
+(the Makefile finds a g++ that nvcc accepts automatically; with CMake add `-DCMAKE_CUDA_HOST_COMPILER=g++-13`).
+
+If `make cuda` says *exception specification is incompatible* (cospi / sinpi / rsqrt), your
+Ubuntu's glibc is newer than CUDA 12 expects. Run `bash scripts/patch_cuda_glibc.sh` once: it adds
+the missing `noexcept` to six declarations in the CUDA headers (backups kept, `--undo` reverts).
+
+Tip: building is faster from the Linux file system (`cp -r` the repo to `~/TrafficMinds`) than
+from `/mnt/x`, but then remember the git repo you commit from.
+
+The MX150 has 3 SMs and 2-4 GB of memory, which is plenty for 1M cars (about 40 MB on the GPU).
+Expect the GPU to win on the vehicle phase for large cities, while the CPU junction phase and the
+per-step copies limit the overall speedup; the report should show both.
+
 ## Run
 
 ```bash

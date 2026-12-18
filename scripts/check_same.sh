@@ -8,6 +8,13 @@ ARGS="--rows 12 --cols 12 --vehicles 6000 --duration 1200 --window 800 --quiet"
 MPIRUN=${MPIRUN:-"mpirun --oversubscribe"}
 [[ -x bin/tm_serial ]] || { echo "build first: make"; exit 1; }
 
+# Warn when a binary is older than the sources (e.g. after `make cuda` only).
+for b in bin/tm_*; do
+  if [[ -n "$(find src include -newer "$b" -name '*.[ch]*' -print -quit)" ]]; then
+    echo "WARNING: $b is older than the source code; run 'make everything CUDA_ARCH=...' first"
+  fi
+done
+
 ref=$(./bin/tm_serial $ARGS | awk '/^checksum/ {print $2}')
 printf "%-28s %s\n" "serial (reference)" "$ref"
 status=0

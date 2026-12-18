@@ -45,17 +45,24 @@ struct Simulation {
     PhaseTimes times;
     double setup_seconds = 0;
     int t = 0;                    // current step
+    // Cars are numbered by departure time, so every car that is driving has an id in
+    // [win_lo, win_hi): win_hi = cars allowed to depart by now, win_lo = first car not finished.
+    // The vehicle loops (and CUDA kernels) only visit this window instead of all cars.
+    int win_lo = 0, win_hi = 0;
 };
 
 // Builds network, demand, routes and initial signal state. Throws on bad input.
 void init_simulation(Simulation& s, const Config& cfg);
 
-// Each phase works on all vehicles / junctions by default. The MPI version passes the
-// list it owns instead (ids = list, count = its length).
+// By default the vehicle phases visit the active window and the junction phases every junction.
+// The MPI version passes the list it owns instead (ids = list, count = its length).
 void phase_vehicles(Simulation& s, const int* ids = nullptr, int count = -1);
 void phase_occupancy(Simulation& s, const int* ids = nullptr, int count = -1);
 void phase_queues(Simulation& s, const int* junctions = nullptr, int count = -1);
 void phase_junctions(Simulation& s, const int* junctions = nullptr, int count = -1);
+
+// Moves the [win_lo, win_hi) window for step s.t. Called at the start of each step.
+void update_window(Simulation& s);
 
 // One full time step (all four phases, timed). Advances s.t.
 void step(Simulation& s);

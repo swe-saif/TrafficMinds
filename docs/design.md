@@ -57,6 +57,13 @@ The random slow-down uses `uniform01(seed, vehicle_id, step)` (counter-based has
 not a shared generator. Results therefore do not depend on thread or process order, and every
 version must print the same checksum as `tm_serial`. `make check` tests this.
 
+## Active window
+
+Cars are numbered by departure time. Every car that can be on the road then has an id in
+`[win_lo, win_hi)`: `win_hi` = cars allowed to depart by now, `win_lo` = first car that has not
+finished. The vehicle loops and CUDA kernels only visit this window instead of all cars (in the
+80x80 / 200k benchmark the window averages 67% of all cars and 79% of it is really driving).
+
 ## Data structures (structure of arrays)
 
 `Vehicles` stores one array per field (`edge`, `cell`, `speed`, `route_off`, `route_pos`, ...).
@@ -90,7 +97,11 @@ to pack into MPI messages.
 * The road cells are copied to pinned host memory; `phase_queues` and `phase_junctions` run on
   the CPU with OpenMP (same code as `tm_omp`).
 * Junctions only change the first and last cell of roads, so only those changes, plus small
-  patches for cars that crossed, departed or finished, are copied back to the GPU.
+  patches for cars that crossed, departed or finished, are copied back to the GPU: one
+  asynchronous copy from pinned memory and one kernel per step, with no extra synchronisation
+  (the next step's kernels follow in the same stream).
+* Timings use CUDA events: kernels, road cells GPU->CPU, updates CPU->GPU, and the CPU time
+  spent finding what changed.
 * Kernels are written as device lambdas run by a generic `gpu_for(n, f)` launcher
   (`--extended-lambda`). Compiling the same file with `TM_EMULATE_GPU` (`tm_cuda_emu`) turns every
   launch into a CPU loop, so the host logic can be tested without a GPU.

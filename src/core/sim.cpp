@@ -28,6 +28,9 @@ void init_simulation(Simulation& s, const Config& cfg) {
 
     std::vector<Trip> trips = cfg.trips_file.empty() ? synthetic_trips(cfg, s.net)
                                                      : load_trips_csv(cfg.trips_file, s.net);
+    // Number cars by departure time: the cars on the road then form a compact id window.
+    std::stable_sort(trips.begin(), trips.end(),
+                     [](const Trip& a, const Trip& b) { return a.depart < b.depart; });
     build_vehicles(trips, s.net, cfg.seed, s.veh);
 
     s.occ.assign(static_cast<size_t>(slots) * L, -1);
@@ -53,14 +56,22 @@ void init_simulation(Simulation& s, const Config& cfg) {
     s.cnt = Counters{};
     s.times = PhaseTimes{};
     s.t = 0;
+    s.win_lo = s.win_hi = 0;
     s.setup_seconds = now_seconds() - t0;
+}
+
+void update_window(Simulation& s) {
+    const Vehicles& v = s.veh;
+    while (s.win_hi < v.n && v.depart[s.win_hi] <= s.t) ++s.win_hi;
+    while (s.win_lo < s.win_hi && v.state[s.win_lo] == DONE) ++s.win_lo;
 }
 
 // 1. Nagel-Schreckenberg update: accelerate, keep the gap, random slow-down.
 //    Vehicles stop at the last cell of a road; crossing is done by the junction.
 void phase_vehicles(Simulation& s, const int* ids, int count) {
     Vehicles& v = s.veh;
-    const int n = ids ? count : v.n, L = s.net.L, vmax = s.cfg.vmax, t = s.t;
+    const int n = ids ? count : s.win_hi - s.win_lo, first = s.win_lo;
+    const int L = s.net.L, vmax = s.cfg.vmax, t = s.t;
     const float p = static_cast<float>(s.cfg.p_slow);
     const uint64_t seed = s.cfg.seed;
     const int* occ = s.occ.data();
@@ -73,7 +84,7 @@ void phase_vehicles(Simulation& s, const int* ids, int count) {
 
 #pragma omp parallel for schedule(static)
     for (int k = 0; k < n; ++k) {
-        const int i = ids ? ids[k] : k;
+        const int i = ids ? ids[k] : first + k;
         if (state[i] != ACTIVE) continue;
         const int c = cell[i];
         int sp = speed[i] + 1;
@@ -92,7 +103,7 @@ void phase_vehicles(Simulation& s, const int* ids, int count) {
 // 2. Move vehicles in the cell array: clear every old cell first, then set the new ones.
 void phase_occupancy(Simulation& s, const int* ids, int count) {
     Vehicles& v = s.veh;
-    const int n = ids ? count : v.n, L = s.net.L;
+    const int n = ids ? count : s.win_hi - s.win_lo, first = s.win_lo, L = s.net.L;
     int* occ = s.occ.data();
     const uint8_t* state = v.state.data();
     const int* edge = v.edge.data();
@@ -101,14 +112,14 @@ void phase_occupancy(Simulation& s, const int* ids, int count) {
 
 #pragma omp parallel for schedule(static)
     for (int k = 0; k < n; ++k) {
-        const int i = ids ? ids[k] : k;
+        const int i = ids ? ids[k] : first + k;
         if (state[i] == ACTIVE && new_cell[i] != cell[i])
             occ[static_cast<size_t>(edge[i]) * L + cell[i]] = -1;
     }
 
 #pragma omp parallel for schedule(static)
     for (int k = 0; k < n; ++k) {
-        const int i = ids ? ids[k] : k;
+        const int i = ids ? ids[k] : first + k;
         if (state[i] == ACTIVE && new_cell[i] != cell[i]) {
             occ[static_cast<size_t>(edge[i]) * L + new_cell[i]] = i;
             cell[i] = new_cell[i];
@@ -236,6 +247,7 @@ void phase_junctions(Simulation& s, const int* junctions, int count) {
 }
 
 void step(Simulation& s) {
+    update_window(s);
     double a = now_seconds();
     phase_vehicles(s);
     double b = now_seconds();

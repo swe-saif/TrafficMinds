@@ -58,9 +58,9 @@ void init_simulation(Simulation& s, const Config& cfg) {
 
 // 1. Nagel-Schreckenberg update: accelerate, keep the gap, random slow-down.
 //    Vehicles stop at the last cell of a road; crossing is done by the junction.
-void phase_vehicles(Simulation& s) {
+void phase_vehicles(Simulation& s, const int* ids, int count) {
     Vehicles& v = s.veh;
-    const int n = v.n, L = s.net.L, vmax = s.cfg.vmax, t = s.t;
+    const int n = ids ? count : v.n, L = s.net.L, vmax = s.cfg.vmax, t = s.t;
     const float p = static_cast<float>(s.cfg.p_slow);
     const uint64_t seed = s.cfg.seed;
     const int* occ = s.occ.data();
@@ -72,7 +72,8 @@ void phase_vehicles(Simulation& s) {
     int* wait = v.wait.data();
 
 #pragma omp parallel for schedule(static)
-    for (int i = 0; i < n; ++i) {
+    for (int k = 0; k < n; ++k) {
+        const int i = ids ? ids[k] : k;
         if (state[i] != ACTIVE) continue;
         const int c = cell[i];
         int sp = speed[i] + 1;
@@ -89,9 +90,9 @@ void phase_vehicles(Simulation& s) {
 }
 
 // 2. Move vehicles in the cell array: clear every old cell first, then set the new ones.
-void phase_occupancy(Simulation& s) {
+void phase_occupancy(Simulation& s, const int* ids, int count) {
     Vehicles& v = s.veh;
-    const int n = v.n, L = s.net.L;
+    const int n = ids ? count : v.n, L = s.net.L;
     int* occ = s.occ.data();
     const uint8_t* state = v.state.data();
     const int* edge = v.edge.data();
@@ -99,28 +100,33 @@ void phase_occupancy(Simulation& s) {
     const int* new_cell = v.new_cell.data();
 
 #pragma omp parallel for schedule(static)
-    for (int i = 0; i < n; ++i)
+    for (int k = 0; k < n; ++k) {
+        const int i = ids ? ids[k] : k;
         if (state[i] == ACTIVE && new_cell[i] != cell[i])
             occ[static_cast<size_t>(edge[i]) * L + cell[i]] = -1;
+    }
 
 #pragma omp parallel for schedule(static)
-    for (int i = 0; i < n; ++i)
+    for (int k = 0; k < n; ++k) {
+        const int i = ids ? ids[k] : k;
         if (state[i] == ACTIVE && new_cell[i] != cell[i]) {
             occ[static_cast<size_t>(edge[i]) * L + new_cell[i]] = i;
             cell[i] = new_cell[i];
         }
+    }
 }
 
 // 3. Queue length on each incoming road = cars standing back-to-back from the stop line.
 //    Work per junction grows with congestion, so static vs dynamic schedule matters here.
-void phase_queues(Simulation& s) {
+void phase_queues(Simulation& s, const int* junctions, int count) {
     const Network& net = s.net;
-    const int J = net.num_junctions(), L = net.L;
+    const int J = junctions ? count : net.num_junctions(), L = net.L;
     const int* occ = s.occ.data();
     int* queue = s.queue.data();
 
 #pragma omp parallel for schedule(runtime)
-    for (int j = 0; j < J; ++j) {
+    for (int k = 0; k < J; ++k) {
+        const int j = junctions ? junctions[k] : k;
         for (int d = 0; d < 4; ++d) {
             const int e = net.in_edge(j, d);
             if (e < 0) continue;
@@ -133,10 +139,10 @@ void phase_queues(Simulation& s) {
 }
 
 // 4. Per junction: choose the signal phase, let cars cross or finish, release departures.
-void phase_junctions(Simulation& s) {
+void phase_junctions(Simulation& s, const int* junctions, int count) {
     const Network& net = s.net;
     Vehicles& v = s.veh;
-    const int J = net.num_junctions(), L = net.L, t = s.t;
+    const int J = junctions ? count : net.num_junctions(), L = net.L, t = s.t;
     const bool fixed = s.cfg.signal == SignalMode::Fixed;
     const int fixed_green = s.cfg.fixed_green, min_green = s.cfg.min_green;
     int* occ = s.occ.data();
@@ -151,7 +157,8 @@ void phase_junctions(Simulation& s) {
     long long done = 0, travel = 0, waited = 0, inserted = 0, switches = 0;
 
 #pragma omp parallel for schedule(runtime) reduction(+ : done, travel, waited, inserted, switches)
-    for (int j = 0; j < J; ++j) {
+    for (int k = 0; k < J; ++k) {
+        const int j = junctions ? junctions[k] : k;
         // --- signal plan ---
         int ph = phase[j];
         int tip = ++t_in[j];

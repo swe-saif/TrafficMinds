@@ -63,19 +63,48 @@ version must print the same checksum as `tm_serial`. `make check` tests this.
 Routes are flattened into one `route_edges` array. This layout is coalesced on the GPU and easy
 to pack into MPI messages.
 
+## MPI version (`src/mpi/tm_mpi.cpp`)
+
+* **Zones:** process r owns a strip of junction columns `[col_lo[r], col_lo[r+1])`. A road
+  belongs to the zone of the junction it leads to, with every car on it. Only east-west roads
+  cross zone borders.
+* **Replicated vs distributed:** the grid, trips and routes are built identically on every
+  process (cheap, read-only). Cars, signals and departure queues are updated only by their owner.
+* **Each step:** move my cars, measure queues at my junctions, then a halo exchange
+  (`MPI_Isend`/`MPI_Irecv`) of the queue length and first cell of every border road that starts
+  in my zone but belongs to a neighbour. Junctions then run unchanged. Cars that entered a
+  neighbour's road are sent to it (`MPI_Isend` + `MPI_Probe`/`MPI_Recv`, 4 ints per car).
+* **Load balancing:** every `--rebalance` steps the load per column (cars + junction work) is
+  summed with `MPI_Allreduce`. If the busiest zone is above `--imbalance` x average, new column
+  bounds are chosen from the prefix sums and cars, signal state and departure pointers of the
+  moved columns are exchanged with `MPI_Alltoallv`. Rebalancing never changes the result, only who
+  computes it.
+* **End:** counters with `MPI_Reduce`, every car's final state with `MPI_Gatherv` to rank 0,
+  which prints the summary and the checksum.
+* Hybrid: `--threads N` runs OpenMP inside each process.
+
+## CUDA version (`src/cuda/tm_cuda.cu`)
+
+* Vehicle arrays and road cells live on the GPU. The vehicle kernel (one thread per car) does the
+  Nagel-Schreckenberg update; two more kernels clear old cells and set new ones.
+* The road cells are copied to pinned host memory; `phase_queues` and `phase_junctions` run on
+  the CPU with OpenMP (same code as `tm_omp`).
+* Junctions only change the first and last cell of roads, so only those changes, plus small
+  patches for cars that crossed, departed or finished, are copied back to the GPU.
+* Kernels are written as device lambdas run by a generic `gpu_for(n, f)` launcher
+  (`--extended-lambda`). Compiling the same file with `TM_EMULATE_GPU` (`tm_cuda_emu`) turns every
+  launch into a CPU loop, so the host logic can be tested without a GPU.
+
 ## Roadmap
 
-1. **Done:** core model, serial baseline, OpenMP version, checksum test, OpenMP benchmark script.
-2. **CUDA (Member 1):** `src/cuda/vehicles.cu` with kernels for `phase_vehicles` and
-   `phase_occupancy`; arrays stay on the GPU and only the junction data goes back and forth.
-   Target: the same checksum as serial.
-3. **MPI (Member 2):** split the grid into zones (one block of junctions per rank). Each step,
-   send vehicles that crossed into a neighbour's zone (`MPI_Isend`/`MPI_Irecv`) and exchange
-   boundary-road queues for max-pressure. Every N steps, `MPI_Allgather` the load and move
-   border columns from busy zones to neighbours. `MPI_Reduce` the statistics.
-4. **Data (Member 3):** `tools/tlc_to_trips.py` converting NYC TLC trips into the trips CSV
+1. **Done:** core model, serial baseline, OpenMP, MPI with load balancing, CUDA (+ emulation),
+   `make check` across all versions, benchmark scripts.
+2. **Run on real hardware:** `make cuda && make check` on a machine with an NVIDIA GPU; MPI on
+   several cores or lab nodes. Collect `results/*.csv`.
+3. **Data (Member 3):** `tools/tlc_to_trips.py` converting NYC TLC trips into the trips CSV
    (`depart,origin_row,origin_col,dest_row,dest_col`) read by `--trips`.
-5. **Viewer:** the simulator writes snapshots every N steps (off during timing runs); a
+4. **Viewer:** the simulator writes snapshots every N steps (off during timing runs); a
    separate Python or HTML viewer replays them.
-6. **Experiments:** speedup and efficiency, static vs dynamic vs guided, real-time factor,
-   load imbalance before and after rebalancing, fixed vs max-pressure signals.
+5. **Experiments:** speedup and efficiency, static vs dynamic vs guided, real-time factor,
+   load imbalance before and after rebalancing, fixed vs max-pressure signals, OpenMP vs CUDA
+   as the number of cars grows.

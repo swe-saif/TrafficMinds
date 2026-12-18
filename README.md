@@ -9,17 +9,21 @@ with three parallel versions:
 | Part   | What it does                                                                 | Status |
 |--------|------------------------------------------------------------------------------|--------|
 | OpenMP | Updates junction queues and computes signal plans in parallel; compares static, dynamic and guided scheduling | done |
-| CUDA   | Updates the position and speed of every vehicle each step, one thread per vehicle | next |
-| MPI    | One city zone per process; exchanges vehicles crossing zone borders and rebalances busy zones | next |
+| CUDA   | Updates the position and speed of every vehicle each step, one thread per vehicle | done (verified in CPU emulation; needs a GPU run) |
+| MPI    | One city zone per process; exchanges vehicles crossing zone borders and rebalances busy zones | done |
 
 ## Build (Linux or WSL)
 
 ```bash
-make            # builds bin/tm_serial and bin/tm_omp
-make check      # serial and OpenMP must print the same checksum
+make              # bin/tm_serial and bin/tm_omp
+make mpi          # bin/tm_mpi       (needs mpicxx, e.g. sudo apt install libopenmpi-dev openmpi-bin)
+make cuda         # bin/tm_cuda      (needs nvcc + NVIDIA GPU; CUDA_ARCH=sm_86 etc. to pick the GPU)
+make cuda-emu     # bin/tm_cuda_emu  (the CUDA code with kernels run on the CPU: no GPU needed)
+make check        # every built version must print the serial checksum
 ```
 
-CMake also works (`cmake -B build && cmake --build build`); with MSVC on Windows it uses `/openmp:llvm`.
+CMake builds whatever your machine supports: `cmake -B build && cmake --build build`
+(with MSVC on Windows it uses `/openmp:llvm`; MS-MPI and the CUDA toolkit are picked up if installed).
 
 ## Run
 
@@ -27,8 +31,12 @@ CMake also works (`cmake -B build && cmake --build build`); with MSVC on Windows
 ./bin/tm_serial                                   # 20x20 city, 20k vehicles, 1 hour
 ./bin/tm_omp --threads 4 --schedule dynamic --chunk 4
 ./bin/tm_omp --rows 40 --cols 40 --vehicles 120000 --signal fixed
+mpirun -np 4 ./bin/tm_mpi --rows 40 --cols 40 --vehicles 120000 --rebalance 100
+./bin/tm_cuda --rows 160 --cols 160 --vehicles 1000000 --threads 8
 ./bin/tm_serial --help                            # every option
-scripts/bench_omp.sh                              # threads x schedule experiment -> results/omp.csv
+bash scripts/bench_omp.sh                         # threads x schedule        -> results/omp.csv
+bash scripts/bench_mpi.sh 8                       # processes x rebalancing   -> results/mpi.csv
+bash scripts/bench_cuda.sh 8                      # OpenMP vs CUDA, 50k-1M cars -> results/cuda.csv
 ```
 
 Each run prints completed trips, mean travel and stopped time, the real-time factor

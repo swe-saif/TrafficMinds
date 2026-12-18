@@ -37,6 +37,9 @@ void print_usage(const char* prog) {
         "  --threads N       OpenMP threads                (default: runtime)\n"
         "  --schedule KIND   static | dynamic | guided     (default static)\n"
         "  --chunk N         schedule chunk size           (default 0 = OpenMP default)\n"
+        "MPI\n"
+        "  --rebalance N     check zone loads every N steps, 0 = off (default 100)\n"
+        "  --imbalance F     rebalance when max load > F x average   (default 1.15)\n"
         "Output\n"
         "  --csv FILE        append one result row to FILE\n"
         "  --label TEXT      tag written to the CSV row\n"
@@ -108,6 +111,8 @@ bool parse_args(int argc, char** argv, Config& cfg) {
             ok = cfg.schedule == "static" || cfg.schedule == "dynamic" || cfg.schedule == "guided";
         }
         else if (is("--chunk")) ok = to_int(v, cfg.chunk);
+        else if (is("--rebalance")) ok = to_int(v, cfg.rebalance_every);
+        else if (is("--imbalance")) ok = to_double(v, cfg.rebalance_threshold);
         else if (is("--csv")) cfg.csv_out = v;
         else if (is("--label")) cfg.label = v;
         else {
@@ -129,6 +134,8 @@ bool parse_args(int argc, char** argv, Config& cfg) {
     else if (cfg.duration < 1) problem = "--duration must be >= 1";
     else if (cfg.demand_window < 1) problem = "--window must be >= 1";
     else if (cfg.fixed_green < 1 || cfg.min_green < 1) problem = "green times must be >= 1";
+    else if (cfg.rebalance_every < 0) problem = "--rebalance must be >= 0";
+    else if (cfg.rebalance_threshold < 1.0) problem = "--imbalance must be >= 1.0";
     if (problem) {
         std::fprintf(stderr, "error: %s\n", problem);
         return false;

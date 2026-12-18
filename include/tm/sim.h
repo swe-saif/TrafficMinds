@@ -50,10 +50,12 @@ struct Simulation {
 // Builds network, demand, routes and initial signal state. Throws on bad input.
 void init_simulation(Simulation& s, const Config& cfg);
 
-void phase_vehicles(Simulation& s);
-void phase_occupancy(Simulation& s);
-void phase_queues(Simulation& s);
-void phase_junctions(Simulation& s);
+// Each phase works on all vehicles / junctions by default. The MPI version passes the
+// list it owns instead (ids = list, count = its length).
+void phase_vehicles(Simulation& s, const int* ids = nullptr, int count = -1);
+void phase_occupancy(Simulation& s, const int* ids = nullptr, int count = -1);
+void phase_queues(Simulation& s, const int* junctions = nullptr, int count = -1);
+void phase_junctions(Simulation& s, const int* junctions = nullptr, int count = -1);
 
 // One full time step (all four phases, timed). Advances s.t.
 void step(Simulation& s);

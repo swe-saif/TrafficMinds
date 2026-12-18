@@ -35,6 +35,8 @@ struct Config {
     int threads = 0;              // OpenMP threads (0 = runtime default)
     std::string schedule = "static"; // junction loops: static | dynamic | guided
     int chunk = 0;                // schedule chunk size (0 = OpenMP default)
+    int rebalance_every = 100;    // MPI: check zone load every N steps (0 = never)
+    double rebalance_threshold = 1.15; // MPI: rebalance when max zone load > this x average
 
     // --- output ---
     std::string csv_out;      // append one result row to this CSV

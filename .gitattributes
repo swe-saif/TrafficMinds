@@ -1,0 +1,7 @@
+# Keep LF line endings in the repo so the code builds the same on Windows, WSL and Linux.
+* text=auto eol=lf
+*.sh  text eol=lf
+*.bat text eol=crlf
+*.xlsx binary
+*.png  binary
+*.pdf  binary

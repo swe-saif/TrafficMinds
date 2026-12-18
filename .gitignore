@@ -1,0 +1,22 @@
+# build output
+bin/
+build/
+cmake-build-*/
+*.o
+*.obj
+*.exe
+*.out
+
+# data and results (raw datasets are large; keep them out of git)
+data/raw/
+*.parquet
+results/*.csv
+frames/
+
+# editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+__pycache__/

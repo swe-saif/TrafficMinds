@@ -148,7 +148,8 @@ Download into `data/raw/` (ignored by git, never commit raw data):
   [yellow_tripdata_2024-01.parquet](https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2024-01.parquet)
   (green taxi files work too)
 * the taxi zones: [taxi_zones.zip](https://d37ci6vzurychx.cloudfront.net/misc/taxi_zones.zip)
-  (only needed to remake `data/taxi_zone_centroids.csv`, which is committed)
+  (on the TLC page: "Taxi Zone Shapefile"; it may be labelled PARQUET but downloads as
+  `taxi_zones.zip`; only needed to remake `data/taxi_zone_centroids.csv`, which is committed)
 
 ```bash
 pip install -r tools/requirements.txt
@@ -158,8 +159,8 @@ python3 tools/make_zone_centroids.py --shapefile data/raw/taxi_zones.zip
 
 # one hour of Manhattan trips -> trips CSV; prints a summary and the simulator command
 python3 tools/tlc_to_trips.py --input data/raw/yellow_tripdata_2024-01.parquet \
-        --date 2024-01-15 --start 08:00 --minutes 60 --borough Manhattan \
-        --out data/trips_manhattan_0800.csv
+        --date 2024-01-17 --start 17:30 --minutes 60 --borough Manhattan \
+        --out data/trips_manhattan_1730.csv
 ```
 
 Without `--rows/--cols` the converter suggests a grid of about 400 junctions (`--junctions`) with
@@ -173,13 +174,24 @@ Run the simulator with the grid and `--duration` the converter prints (window + 
 `--vehicles` is ignored with `--trips`):
 
 ```bash
-./bin/tm_omp --rows R --cols C --trips data/trips_manhattan_0800.csv --duration 5400
-./bin/tm_omp --rows R --cols C --trips data/sample_trips.csv --duration 3600 --signal maxpressure
-./bin/tm_omp --rows R --cols C --trips data/sample_trips.csv --duration 3600 \
+./bin/tm_omp --rows 27 --cols 15 --trips data/trips_manhattan_1730.csv --duration 5400
+./bin/tm_omp --rows 27 --cols 15 --trips data/sample_trips.csv --duration 5400 --signal maxpressure
+./bin/tm_omp --rows 27 --cols 15 --trips data/sample_trips.csv --duration 5400 \
              --snapshots out/tlc.jsonl --snap-every 10      # then open tools/viewer.html
 ```
 
-`data/sample_trips.csv` is a small committed example (Manhattan, 08:00-08:30); its second line
-says how it was made and which grid to use. In trip files the header must be the first line,
+`data/sample_trips.csv` is a small committed example: 7,585 Manhattan yellow-taxi trips on
+Wednesday 2024-01-17, 17:30-18:30 (evening rush), on the suggested 27 x 15 grid; its second line
+says how it was made. Avoid public holidays when picking a day (2024-01-15 was Martin Luther King
+Jr. Day: only about a third of a normal weekday's morning trips).
+
+Taxis are only part of real traffic, so `--sample` is useful for stress tests. On this sample:
+
+| Load | Signals | Trips completed | Mean stopped time per trip |
+|------|---------|-----------------|----------------------------|
+| taxis (7,585 trips) | fixed-time | 7,585 | 27.8 s |
+| taxis (7,585 trips) | max-pressure | 7,585 | 7.1 s |
+| x5 (37,925 trips) | fixed-time | 6,655 (29k could not even depart) | 69.3 s |
+| x5 (37,925 trips) | max-pressure | 35,270 | 59.6 s | In trip files the header must be the first line,
 because the simulator only skips a header on line 1; comment lines (`#`) can come after it.
 For `tm_mpi`, the number of columns must be at least the number of processes.

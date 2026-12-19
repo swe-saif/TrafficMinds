@@ -197,12 +197,16 @@ function layout() {
 function buildGeometry() {
   const { rows, cols } = data.hdr, S = data.S;
   const pad = 30;
-  const sx = cols > 1 ? (cssW - 2 * pad) / (cols - 1) : Infinity;
+  // Keep the city clear of the stats / legend boxes on the left (when the window is wide enough).
+  const boxes = Math.max($("stats").offsetWidth, $("legend").offsetWidth);
+  const left = boxes > 0 && cssW - (boxes + 20) > cssH * 0.6 ? boxes + 20 : 0;
+  const areaW = cssW - left;
+  const sx = cols > 1 ? (areaW - 2 * pad) / (cols - 1) : Infinity;
   const sy = rows > 1 ? (cssH - 2 * pad) / (rows - 1) : Infinity;
   let sp = Math.min(sx, sy);
-  if (!isFinite(sp)) sp = Math.min(cssW, cssH) / 2;
+  if (!isFinite(sp)) sp = Math.min(areaW, cssH) / 2;
   sp = Math.max(sp, 4);
-  const ox = (cssW - sp * (cols - 1)) / 2, oy = (cssH - sp * (rows - 1)) / 2;
+  const ox = left + (areaW - sp * (cols - 1)) / 2, oy = (cssH - sp * (rows - 1)) / 2;
   const lw = Math.max(1.5, Math.min(8, sp * 0.09));  // road line width
   const off = lw * 0.75 + 0.5;                       // offset to the right of travel
   const margin = Math.min(sp * 0.16, lw * 2.5 + 3);   // keep roads out of the junction box

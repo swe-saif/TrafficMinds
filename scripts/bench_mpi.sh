@@ -10,8 +10,10 @@ MPIRUN=${MPIRUN:-"mpirun --oversubscribe"}
 SIZE="--rows 40 --cols 40 --vehicles 120000 --duration 3600 --window 2400 --quiet"
 
 ./bin/tm_serial $SIZE --csv $OUT --label baseline "$@" | grep -E '^(time|checksum)'
-for np in 1 2 4 8 16; do
-  (( np > MAXP )) && break
+# Process counts to test (override: PROCS="1 2 3" bash scripts/bench_mpi.sh). Counts above
+# max_procs are skipped.
+for np in ${PROCS:-1 2 4 6 8 12 16}; do
+  (( np > MAXP )) && continue
   for rb in 0 100; do
     echo "--- $np processes, rebalance every $rb steps"
     $MPIRUN -np $np ./bin/tm_mpi $SIZE --rebalance $rb --csv $OUT --label "rebalance$rb" "$@" \

@@ -44,6 +44,10 @@ void print_usage(const char* prog) {
         "  --csv FILE        append one result row to FILE\n"
         "  --label TEXT      tag written to the CSV row\n"
         "  --quiet           no progress lines\n"
+        "Snapshots (replay with tools/viewer.html; tm_serial / tm_omp only)\n"
+        "  --snapshots FILE  write JSON Lines snapshots to FILE (default off)\n"
+        "  --snap-every N    one frame every N simulated seconds (default 10)\n"
+        "  --snap-max-cars N cars per frame, sampled if more  (default 20000)\n"
         "  --help\n",
         prog);
 }
@@ -115,6 +119,9 @@ bool parse_args(int argc, char** argv, Config& cfg) {
         else if (is("--imbalance")) ok = to_double(v, cfg.rebalance_threshold);
         else if (is("--csv")) cfg.csv_out = v;
         else if (is("--label")) cfg.label = v;
+        else if (is("--snapshots")) cfg.snapshots_file = v;
+        else if (is("--snap-every")) ok = to_int(v, cfg.snap_every);
+        else if (is("--snap-max-cars")) ok = to_int(v, cfg.snap_max_cars);
         else {
             std::fprintf(stderr, "error: unknown option %s (try --help)\n", a);
             return false;
@@ -136,6 +143,8 @@ bool parse_args(int argc, char** argv, Config& cfg) {
     else if (cfg.fixed_green < 1 || cfg.min_green < 1) problem = "green times must be >= 1";
     else if (cfg.rebalance_every < 0) problem = "--rebalance must be >= 0";
     else if (cfg.rebalance_threshold < 1.0) problem = "--imbalance must be >= 1.0";
+    else if (cfg.snap_every < 1) problem = "--snap-every must be >= 1";
+    else if (cfg.snap_max_cars < 0) problem = "--snap-max-cars must be >= 0";
     if (problem) {
         std::fprintf(stderr, "error: %s\n", problem);
         return false;

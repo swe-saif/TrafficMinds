@@ -100,3 +100,37 @@ results/         benchmark CSVs (not committed)
 | Member 1 | CUDA vehicle kernel |
 | Member 2 | MPI zones, border exchange, load balancing |
 | Member 3 | Data (NYC TLC / SUMO), OpenMP signal control, viewer and plots |
+
+## Viewer
+
+The serial and OpenMP programs can save snapshots while they run, and `tools/viewer.html` replays
+them in the browser: cars moving along their roads, roads coloured by load (green -> yellow -> red),
+and the green direction at every junction.
+
+```bash
+./bin/tm_omp --rows 20 --cols 20 --vehicles 20000 --duration 1800 \
+             --snapshots out/run.jsonl --snap-every 10
+```
+
+Then open `tools/viewer.html` in a browser (straight from disk, no server needed) and pick
+`out/run.jsonl` with **Open .jsonl…** or drag it onto the page. Controls: play/pause (Space),
+speed 1x/2x/5x/10x (1x = 30 simulated seconds per second), the time slider, and the left/right
+arrow keys to step one frame.
+
+| Option | Meaning |
+|--------|---------|
+| `--snapshots FILE` | write snapshots to FILE (default off); the folder is created if missing |
+| `--snap-every N` | one frame every N simulated seconds (default 10), plus the first and last state |
+| `--snap-max-cars N` | at most N cars per frame (default 20000); with more cars driving, an evenly spaced sample is written |
+
+Snapshots only read the simulation, so the checksum is the same with or without them. The time spent
+writing them is measured on its own and left out of the simulation timing and the CSV (the
+`snapshots` line of the output shows it). Leave snapshots off for benchmark runs anyway: a 20x20
+city with 20k cars every 10 s gives a file of a few tens of MB. Snapshot files (`*.jsonl`) are not
+committed.
+
+The file is JSON Lines: a header `{"rows","cols","cells","vehicles","duration","signal_mode","snap_every"}`,
+then one line per frame `{"t","driving","done","signal":[phase per junction],"density":[cars per road slot],"cars":[[edge,cell],...]}`.
+A car at `cell` is drawn `cell / (cells-1)` of the way along its road.
+
+![Viewer screenshot](docs/viewer.png) <!-- TODO: add screenshot -->

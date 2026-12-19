@@ -42,6 +42,11 @@ struct Config {
     std::string csv_out;      // append one result row to this CSV
     std::string label;        // free text written to the CSV row
     bool quiet = false;
+
+    // --- snapshots for the replay viewer (tools/viewer.html; serial/OpenMP driver only) ---
+    std::string snapshots_file;  // JSON Lines output; empty = off
+    int snap_every = 10;         // write a frame every N simulated seconds
+    int snap_max_cars = 20000;   // more cars driving than this: write an evenly spaced sample
 };
 
 // Parses command-line flags into cfg. Returns false if the program should exit

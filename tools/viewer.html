@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrafficMinds replay viewer</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #111418; color: #dde3ea;
+               font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 8px 12px;
+           background: #1a1f26; border-bottom: 1px solid #2a313b; }
+  header h1 { font-size: 15px; margin: 0 6px 0 0; font-weight: 600; }
+  button, select, label.file { background: #2a313b; color: #dde3ea; border: 1px solid #3a4350;
+           border-radius: 4px; padding: 4px 10px; font: inherit; cursor: pointer; }
+  button:hover, label.file:hover { background: #343c48; }
+  button:disabled, select:disabled, input:disabled { opacity: .45; cursor: default; }
+  input[type=file] { display: none; }
+  #slider { flex: 1 1 240px; min-width: 160px; }
+  #timeLabel { font-variant-numeric: tabular-nums; min-width: 92px; }
+  main { position: relative; flex: 1; min-height: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #stats, #legend { position: absolute; background: rgba(20,24,30,.88); border: 1px solid #2a313b;
+           border-radius: 6px; padding: 8px 12px; pointer-events: none; }
+  #stats { top: 10px; left: 10px; font-variant-numeric: tabular-nums; }
+  #stats div span { display: inline-block; min-width: 110px; color: #93a0ae; }
+  #stats .big { font-size: 18px; color: #fff; }
+  #legend { bottom: 10px; left: 10px; font-size: 12px; color: #93a0ae; }
+  #legend .bar { width: 160px; height: 8px; border-radius: 4px; margin: 4px 0 2px;
+           background: linear-gradient(90deg, #2ecc71, #f1c40f, #e74c3c); }
+  #legend .ends { display: flex; justify-content: space-between; }
+  #drop { position: absolute; inset: 16px; display: flex; flex-direction: column; align-items: center;
+           justify-content: center; gap: 10px; border: 2px dashed #3a4350; border-radius: 10px;
+           color: #93a0ae; text-align: center; padding: 20px; }
+  #drop.over { border-color: #2ecc71; color: #dde3ea; background: rgba(46,204,113,.06); }
+  #drop code { background: #1f252d; padding: 2px 6px; border-radius: 3px; }
+  #msg { min-height: 1.4em; }
+  #msg.error { color: #ff7b72; font-weight: 600; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>TrafficMinds replay</h1>
+  <label class="file">Open .jsonl…<input id="file" type="file" accept=".jsonl,.json,.txt"></label>
+  <button id="play" disabled title="Play / pause (Space)">▶ Play</button>
+  <select id="speed" disabled title="Playback speed">
+    <option value="1">1x</option><option value="2">2x</option>
+    <option value="5" selected>5x</option><option value="10">10x</option>
+  </select>
+  <input id="slider" type="range" min="0" max="0" value="0" disabled title="Scrub (← → step one frame)">
+  <span id="timeLabel">–</span>
+  <span id="fileLabel" style="color:#93a0ae"></span>
+</header>
+<main>
+  <canvas id="cv"></canvas>
+  <div id="stats" class="hidden">
+    <div><span>simulated time</span><b class="big" id="sTime">0:00</b></div>
+    <div><span>cars driving</span><b id="sDriving">0</b></div>
+    <div><span>trips done</span><b id="sDone">0</b></div>
+    <div><span>cars drawn</span><b id="sDrawn">0</b></div>
+    <div><span>city</span><b id="sCity">–</b></div>
+  </div>
+  <div id="legend" class="hidden">
+    road load (cars / cells)
+    <div class="bar"></div>
+    <div class="ends"><span>0</span><span>0.25</span><span>≥ 0.5</span></div>
+    <div style="margin-top:6px">junction bar = direction with green</div>
+  </div>
+  <div id="drop">
+    <div style="font-size:18px;color:#dde3ea">Drop a snapshot file here, or use “Open .jsonl…”</div>
+    <div>Make one with <code>./bin/tm_omp --snapshots out/run.jsonl --snap-every 10</code></div>
+    <div id="msg"></div>
+  </div>
+</main>
+<script>
+"use strict";
+// ----- playback rate: 1x = 30 simulated seconds per real second -------------------------
+const SIM_SECONDS_PER_SECOND = 30;
+// Directions: N=0, E=1, S=2, W=3 (screen y grows downward).
+const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
+
+const $ = (id) => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d");
+
+let data = null;      // { hdr, F, J, S, t:Int32Array, driving, done:Float64Array, sig, den, carOff, cars }
+let geo = null;       // per-edge-slot screen geometry, rebuilt on resize
+let frame = 0, playing = false, simTime = 0, lastTs = 0;
+
+// ----- loading -------------------------------------------------------------------------
+function setMsg(text, isError) {
+  const m = $("msg");
+  m.textContent = text;
+  m.className = isError ? "error" : "";
+  $("drop").classList.remove("hidden");
+}
+
+function fail(text) { throw new Error(text); }
+const isInt = (v) => Number.isInteger(v);
+
+async function loadFile(file) {
+  stop();
+  setMsg("Reading " + file.name + " …");
+  let text;
+  try { text = await file.text(); } catch (e) { setMsg("Could not read the file: " + e.message, true); return; }
+  try {
+    const parsed = await parse(text, (p) => setMsg("Loading " + file.name + " … " + Math.round(p * 100) + "%"));
+    data = parsed;
+  } catch (e) {
+    data = null;
+    setMsg("Not a valid TrafficMinds snapshot file (" + file.name + "): " + e.message, true);
+    for (const id of ["play", "speed", "slider"]) $(id).disabled = true;
+    $("stats").classList.add("hidden"); $("legend").classList.add("hidden");
+    draw();
+    return;
+  }
+  $("drop").classList.add("hidden");
+  $("stats").classList.remove("hidden"); $("legend").classList.remove("hidden");
+  for (const id of ["play", "speed", "slider"]) $(id).disabled = false;
+  $("slider").max = String(data.F - 1);
+  $("fileLabel").textContent = file.name + " · " + data.F + " frames";
+  const h = data.hdr;
+  $("sCity").textContent = h.rows + "×" + h.cols + ", " + h.vehicles.toLocaleString() + " trips, " + h.signal_mode;
+  layout();
+  seek(0);
+}
+
+// Parses JSON Lines once into flat typed arrays. Yields to the browser every few lines.
+async function parse(text, progress) {
+  const lines = text.split("\n");
+  while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
+  if (lines.length < 2) fail("expected a header line and at least one frame");
+
+  let hdr;
+  try { hdr = JSON.parse(lines[0]); } catch (e) { fail("line 1 (header) is not JSON"); }
+  for (const k of ["rows", "cols", "cells", "vehicles", "duration"])
+    if (!hdr || !isInt(hdr[k]) || hdr[k] < 0) fail("header is missing \"" + k + "\"");
+  if (hdr.rows < 1 || hdr.cols < 1 || hdr.cells < 2) fail("header has an impossible city size");
+  if (!hdr.signal_mode) hdr.signal_mode = "?";
+
+  const F = lines.length - 1, J = hdr.rows * hdr.cols, S = J * 4;
+  const t = new Int32Array(F), driving = new Float64Array(F), done = new Float64Array(F);
+  const sig = new Uint8Array(F * J), den = new Uint16Array(F * S);
+  const carOff = new Uint32Array(F + 1);
+  const carChunks = [];
+  let total = 0, lastYield = performance.now();
+
+  for (let f = 0; f < F; ++f) {
+    const ln = f + 2;
+    let o;
+    try { o = JSON.parse(lines[f + 1]); } catch (e) { fail("line " + ln + " is not JSON (file cut off?)"); }
+    lines[f + 1] = null;  // free the text as we go
+    if (!o || !isInt(o.t) || !Array.isArray(o.signal) || !Array.isArray(o.density) || !Array.isArray(o.cars))
+      fail("line " + ln + " is not a frame (needs t, signal, density, cars)");
+    if (o.signal.length !== J) fail("line " + ln + ": signal has " + o.signal.length + " values, expected " + J);
+    if (o.density.length !== S) fail("line " + ln + ": density has " + o.density.length + " values, expected " + S);
+    t[f] = o.t; driving[f] = +o.driving || 0; done[f] = +o.done || 0;
+    sig.set(o.signal, f * J);
+    den.set(o.density, f * S);
+    const n = o.cars.length, c = new Int32Array(n * 2);
+    for (let i = 0; i < n; ++i) {
+      const p = o.cars[i];
+      if (!p || p.length !== 2 || !(p[0] >= 0 && p[0] < S)) fail("line " + ln + ": bad car entry #" + i);
+      c[2 * i] = p[0]; c[2 * i + 1] = p[1];
+    }
+    carChunks.push(c);
+    carOff[f] = total; total += n;
+    if (f && t[f] < t[f - 1]) fail("line " + ln + ": time goes backwards");
+    if (performance.now() - lastYield > 50) {
+      progress(f / F);
+      await new Promise((r) => setTimeout(r, 0));
+      lastYield = performance.now();
+    }
+  }
+  carOff[F] = total;
+  const cars = new Int32Array(total * 2);
+  for (let f = 0; f < F; ++f) cars.set(carChunks[f], carOff[f] * 2);
+  return { hdr, F, J, S, t, driving, done, sig, den, carOff, cars };
+}
+
+// ----- geometry --------------------------------------------------------------------------
+let cssW = 0, cssH = 0, dpr = 1;
+
+function layout() {
+  dpr = window.devicePixelRatio || 1;
+  cssW = cv.clientWidth; cssH = cv.clientHeight;
+  cv.width = Math.max(1, Math.round(cssW * dpr));
+  cv.height = Math.max(1, Math.round(cssH * dpr));
+  if (data) buildGeometry();
+  draw();
+}
+
+// For every road slot: start point (x0,y0) and vector (vx,vy) from cell 0 to cell L-1,
+// shifted to the right of travel so the two directions of a street do not overlap.
+function buildGeometry() {
+  const { rows, cols } = data.hdr, S = data.S;
+  const pad = 30;
+  const sx = cols > 1 ? (cssW - 2 * pad) / (cols - 1) : Infinity;
+  const sy = rows > 1 ? (cssH - 2 * pad) / (rows - 1) : Infinity;
+  let sp = Math.min(sx, sy);
+  if (!isFinite(sp)) sp = Math.min(cssW, cssH) / 2;
+  sp = Math.max(sp, 4);
+  const ox = (cssW - sp * (cols - 1)) / 2, oy = (cssH - sp * (rows - 1)) / 2;
+  const lw = Math.max(1.5, Math.min(8, sp * 0.09));  // road line width
+  const off = lw * 0.75 + 0.5;                       // offset to the right of travel
+  const margin = Math.min(sp * 0.16, lw * 2.5 + 3);   // keep roads out of the junction box
+  const x0 = new Float32Array(S), y0 = new Float32Array(S), vx = new Float32Array(S), vy = new Float32Array(S);
+  const valid = new Uint8Array(S);
+  for (let e = 0; e < S; ++e) {
+    const j = e >> 2, d = e & 3, r = (j / cols) | 0, c = j % cols;
+    const r2 = r + DY[d], c2 = c + DX[d];
+    if (r2 < 0 || r2 >= rows || c2 < 0 || c2 >= cols) continue;
+    valid[e] = 1;
+    const rx = -DY[d], ry = DX[d];                    // right of (dx,dy) with y down
+    const len = sp - 2 * margin;
+    x0[e] = ox + c * sp + DX[d] * margin + rx * off;
+    y0[e] = oy + r * sp + DY[d] * margin + ry * off;
+    vx[e] = DX[d] * len; vy[e] = DY[d] * len;
+  }
+  geo = { sp, ox, oy, lw, off, x0, y0, vx, vy, valid, car: Math.max(1, lw * 0.45), box: Math.max(3, lw * 2.2) };
+}
+
+// ----- colours ---------------------------------------------------------------------------
+// density / cells: 0 -> green, 0.25 -> yellow, >= 0.5 -> red. 32 buckets so roads of the
+// same colour are stroked together.
+const NB = 32;
+const BUCKET_COLOR = [];
+for (let b = 0; b < NB; ++b) {
+  const x = b / (NB - 1);
+  const lerp = (a, c, k) => Math.round(a + (c - a) * k);
+  let rgb;
+  if (x < 0.5) { const k = x / 0.5; rgb = [lerp(46, 241, k), lerp(204, 196, k), lerp(113, 15, k)]; }
+  else { const k = (x - 0.5) / 0.5; rgb = [lerp(241, 231, k), lerp(196, 76, k), lerp(15, 60, k)]; }
+  BUCKET_COLOR.push("rgb(" + rgb.join(",") + ")");
+}
+const buckets = Array.from({ length: NB }, () => []);
+
+// ----- drawing ---------------------------------------------------------------------------
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = "#111418";
+  ctx.fillRect(0, 0, cssW, cssH);
+  if (!data || !geo) return;
+  const { J, S, hdr } = data, L = hdr.cells, f = frame, g = geo;
+
+  // Roads, coloured by load.
+  for (const b of buckets) b.length = 0;
+  const den = data.den, dBase = f * S;
+  for (let e = 0; e < S; ++e) {
+    if (!g.valid[e]) continue;
+    const ratio = Math.min(1, den[dBase + e] / L / 0.5);
+    buckets[Math.round(ratio * (NB - 1))].push(e);
+  }
+  ctx.lineWidth = g.lw;
+  ctx.lineCap = "butt";
+  for (let b = 0; b < NB; ++b) {
+    const list = buckets[b];
+    if (!list.length) continue;
+    ctx.strokeStyle = BUCKET_COLOR[b];
+    ctx.globalAlpha = b === 0 ? 0.45 : 0.9;
+    ctx.beginPath();
+    for (const e of list) { ctx.moveTo(g.x0[e], g.y0[e]); ctx.lineTo(g.x0[e] + g.vx[e], g.y0[e] + g.vy[e]); }
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  // Cars: one path of small squares, narrower than the road so its colour stays visible.
+  // A car at `cell` is cell/(L-1) of the way along its road.
+  const cars = data.cars, c0 = data.carOff[f], c1 = data.carOff[f + 1];
+  const cs = g.car, h = cs / 2, inv = 1 / (L - 1);
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  for (let i = c0; i < c1; ++i) {
+    const e = cars[2 * i], k = cars[2 * i + 1] * inv;
+    ctx.rect(g.x0[e] + g.vx[e] * k - h, g.y0[e] + g.vy[e] * k - h, cs, cs);
+  }
+  ctx.fill();
+
+  // Junctions: dark box with a green bar along the direction that has green.
+  const cols = hdr.cols, sig = data.sig, sBase = f * J, bx = g.box, bw = Math.max(1.5, bx * 0.4);
+  ctx.fillStyle = "#2a313b";
+  ctx.beginPath();
+  for (let j = 0; j < J; ++j) {
+    const x = g.ox + (j % cols) * g.sp, y = g.oy + ((j / cols) | 0) * g.sp;
+    ctx.rect(x - bx, y - bx, 2 * bx, 2 * bx);
+  }
+  ctx.fill();
+  ctx.fillStyle = "#3ddc84";
+  ctx.beginPath();
+  for (let j = 0; j < J; ++j) {
+    const x = g.ox + (j % cols) * g.sp, y = g.oy + ((j / cols) | 0) * g.sp;
+    if (sig[sBase + j] === 0) ctx.rect(x - bw / 2, y - bx, bw, 2 * bx);   // north-south green
+    else ctx.rect(x - bx, y - bw / 2, 2 * bx, bw);                       // east-west green
+  }
+  ctx.fill();
+}
+
+function fmtTime(s) {
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  const mm = String(m).padStart(2, "0"), ss = String(x).padStart(2, "0");
+  return h ? h + ":" + mm + ":" + ss : m + ":" + ss;
+}
+
+function updateStats() {
+  if (!data) return;
+  const f = frame;
+  $("sTime").textContent = fmtTime(data.t[f]);
+  $("sDriving").textContent = data.driving[f].toLocaleString();
+  $("sDone").textContent = data.done[f].toLocaleString();
+  $("sDrawn").textContent = (data.carOff[f + 1] - data.carOff[f]).toLocaleString();
+  $("timeLabel").textContent = fmtTime(data.t[f]) + " / " + fmtTime(data.t[data.F - 1]);
+  $("slider").value = String(f);
+}
+
+function seek(f) {
+  if (!data) return;
+  frame = Math.max(0, Math.min(data.F - 1, f));
+  simTime = data.t[frame];
+  draw(); updateStats();
+}
+
+// Last frame with t <= time (binary search).
+function frameAt(time) {
+  const t = data.t;
+  let lo = 0, hi = data.F - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (t[mid] <= time) lo = mid; else hi = mid - 1; }
+  return lo;
+}
+
+// ----- playback --------------------------------------------------------------------------
+function tick(ts) {
+  if (!playing) return;
+  const dt = Math.min(0.25, (ts - lastTs) / 1000);
+  lastTs = ts;
+  simTime += dt * SIM_SECONDS_PER_SECOND * Number($("speed").value);
+  const end = data.t[data.F - 1];
+  if (simTime >= end) { stop(); seek(data.F - 1); return; }
+  const f = frameAt(simTime);
+  if (f !== frame) { frame = f; draw(); updateStats(); }
+  requestAnimationFrame(tick);
+}
+
+function play() {
+  if (!data || playing) return;
+  if (frame >= data.F - 1) seek(0);
+  playing = true;
+  $("play").textContent = "❚❚ Pause";
+  lastTs = performance.now();
+  requestAnimationFrame(tick);
+}
+function stop() {
+  playing = false;
+  $("play").textContent = "▶ Play";
+}
+const toggle = () => (playing ? stop() : play());
+
+// ----- events ----------------------------------------------------------------------------
+$("play").addEventListener("click", toggle);
+$("slider").addEventListener("input", (e) => seek(Number(e.target.value)));
+$("speed").addEventListener("change", (e) => e.target.blur());
+$("file").addEventListener("change", (e) => { if (e.target.files[0]) loadFile(e.target.files[0]); e.target.value = ""; });
+
+document.addEventListener("keydown", (e) => {
+  if (!data) return;
+  if (e.code === "Space") { e.preventDefault(); toggle(); }
+  else if (e.code === "ArrowRight") { e.preventDefault(); stop(); seek(frame + 1); }
+  else if (e.code === "ArrowLeft") { e.preventDefault(); stop(); seek(frame - 1); }
+});
+
+// Drag & drop anywhere on the page.
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => { e.preventDefault(); if (++dragDepth === 1) { $("drop").classList.remove("hidden"); $("drop").classList.add("over"); } });
+window.addEventListener("dragleave", (e) => { e.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; $("drop").classList.remove("over"); if (data) $("drop").classList.add("hidden"); } });
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => {
+  e.preventDefault(); dragDepth = 0; $("drop").classList.remove("over");
+  const f = e.dataTransfer && e.dataTransfer.files[0];
+  if (f) loadFile(f); else if (data) $("drop").classList.add("hidden");
+});
+
+new ResizeObserver(layout).observe(cv);
+window.addEventListener("resize", layout);  // also catches devicePixelRatio changes (zoom)
+layout();
+</script>
+</body>
+</html>

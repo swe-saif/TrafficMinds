@@ -134,3 +134,52 @@ then one line per frame `{"t","driving","done","signal":[phase per junction],"de
 A car at `cell` is drawn `cell / (cells-1)` of the way along its road.
 
 ![Viewer screenshot](docs/viewer.png) <!-- TODO: add screenshot -->
+
+## Real data (NYC TLC)
+
+Instead of random trips, the simulator can be driven by real taxi trips from the
+[NYC TLC trip record data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
+Every pickup and drop-off zone is placed on the grid at its zone centre, scaled so the borough
+fills the grid (north = row 0, west = column 0).
+
+Download into `data/raw/` (ignored by git, never commit raw data):
+
+* a trip file, e.g. yellow taxi January 2024:
+  [yellow_tripdata_2024-01.parquet](https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2024-01.parquet)
+  (green taxi files work too)
+* the taxi zones: [taxi_zones.zip](https://d37ci6vzurychx.cloudfront.net/misc/taxi_zones.zip)
+  (only needed to remake `data/taxi_zone_centroids.csv`, which is committed)
+
+```bash
+pip install -r tools/requirements.txt
+
+# once: zone shapes -> data/taxi_zone_centroids.csv (x/y in feet, NY State Plane)
+python3 tools/make_zone_centroids.py --shapefile data/raw/taxi_zones.zip
+
+# one hour of Manhattan trips -> trips CSV; prints a summary and the simulator command
+python3 tools/tlc_to_trips.py --input data/raw/yellow_tripdata_2024-01.parquet \
+        --date 2024-01-15 --start 08:00 --minutes 60 --borough Manhattan \
+        --out data/trips_manhattan_0800.csv
+```
+
+Without `--rows/--cols` the converter suggests a grid of about 400 junctions (`--junctions`) with
+the borough's aspect ratio and prints it. `--borough all` keeps the whole city. `--sample 0.5`
+keeps a random half of the trips, `--sample 3` makes three copies of each with departures shifted
+by up to `--jitter` seconds (default 60), so the same morning can be replayed with more traffic
+(`--seed` makes it repeatable). Trips with unknown zones (264/265) or with both ends in the same
+grid cell are dropped and counted in the summary.
+
+Run the simulator with the grid and `--duration` the converter prints (window + 30 minutes;
+`--vehicles` is ignored with `--trips`):
+
+```bash
+./bin/tm_omp --rows R --cols C --trips data/trips_manhattan_0800.csv --duration 5400
+./bin/tm_omp --rows R --cols C --trips data/sample_trips.csv --duration 3600 --signal maxpressure
+./bin/tm_omp --rows R --cols C --trips data/sample_trips.csv --duration 3600 \
+             --snapshots out/tlc.jsonl --snap-every 10      # then open tools/viewer.html
+```
+
+`data/sample_trips.csv` is a small committed example (Manhattan, 08:00-08:30); its second line
+says how it was made and which grid to use. In trip files the header must be the first line,
+because the simulator only skips a header on line 1; comment lines (`#`) can come after it.
+For `tm_mpi`, the number of columns must be at least the number of processes.
